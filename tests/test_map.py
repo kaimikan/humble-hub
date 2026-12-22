@@ -27,7 +27,7 @@ def check(name, cond, detail=""):
 def project(name, weeks, room, **k):
     return {"name": name, "excerpt": f"about {name}", "type": "site", "site": f"/sites/{name}/",
             "icon_file": "icon.svg", "weeks": {str(NOW - w): n for w, n in weeks.items()},
-            "counted": "commits", "touched": time.time() - 604800 * min(weeks), "dirty": False, "ahead": 0, "room": room, **k}
+            "commits_from": NOW - max(weeks), "touched": time.time() - 604800 * min(weeks), "dirty": False, "ahead": 0, "room": room, **k}
 
 
 PROJECTS = [
@@ -36,9 +36,10 @@ PROJECTS = [
     project("gamma-garden", {20: 2}, 1),
     project("delta-dock-with-a-rather-long-name", {12: 3, 0: 4}, 1, dirty=True, ahead=2),
     project("epsilon-engine", {8: 1}, 2, icon_file=None),
-    project("zeta-zoo", {6: 2}, 2, counted="files", type="notes", site=None),
+    project("zeta-zoo", {6: 2}, 2, commits_from=None, type="notes", site=None),
     project("old-oak", {260: 3, 25: 1}, 2),
     project("lonely-lamp", {4: 1}, 3),
+    project("late-ledger", {18: 3, 3: 2}, 1, commits_from=NOW - 3),   # git came later
 ] + [project(f"filler-{i:02d}-project", {24 - i: 1}, i % 3) for i in range(14)]
 ROADS = [
     {"a": "alpha-attic", "b": "beta-barn", "n": 12, "where": ["README.md"], "quote": EVIL, "from": "README.md"},
@@ -207,6 +208,13 @@ def others(browser):
     check("one older than the axis says since when", "since" in page.locator(node("old-oak") + " .ls").text_content())
     page.locator("#map .lane .hit").nth(0).hover()
     check("a week answers with its count", "commit" in page.locator(".map-tip").inner_text())
+    dots = page.evaluate("""() => [...document.querySelectorAll('#map .lane')].map(l =>
+        [...l.querySelectorAll('.wk')].map(c => c.classList.contains('filed'))).filter(d => d.includes(true))""")
+    check("only weeks known from file dates are hollow", sorted(dots) == [[True], [True, False]], dots)
+    page.click(node("late-ledger") + " image")
+    text = page.locator(".map-side").inner_text()
+    check("files from before git are not called commits", "2 commits since" in text and "files from" in text, text)
+    page.keyboard.press("Escape")
     page.locator(".map-bar .chip", has_text="rooms").click()
     rest(page)
     out = page.evaluate("""() => [...document.querySelectorAll('#map .mn .ring, #map .mn .lb, #map .mn .lw, #map .room-name')].filter(g => {

@@ -5,9 +5,11 @@ temp dir. No server, no browser, no real project is read. Hub venv:
     .venv/bin/python tests/test_map_refs.py
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HUB = Path(__file__).resolve().parent.parent
@@ -57,6 +59,9 @@ with tempfile.TemporaryDirectory() as tmp:
     # the GitHub name differs from the folder's: both must lead home
     git(root / "maker-map", "remote", "add", "origin", "https://github.com/someone/cartograph-lab.git")
     (root / "research/links.md").write_text("The cartograph-lab repository keeps the maps we use.\n")
+    # begun ten weeks before it was put under git; a second file from this week
+    begun = time.time() - 10 * 604800
+    os.utime(root / "maker-map/README.md", (begun, begun))
     mapfile = root / "map.json"
     mapfile.write_text(json.dumps({
         "rooms": [{"name": "the shed", "at": [.2, .5], "members": ["maker-map"]},
@@ -93,8 +98,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a kinship with a project that is gone is dropped", len(d["kindred"]) == 1, d["kindred"])
 
     check("commits are counted where there is history",
-          by["tidy-tools"]["counted"] == "commits" and sum(by["tidy-tools"]["weeks"].values()) == 1)
-    check("file dates stand in where there is none", by["lone-lamp"]["counted"] == "files")
+          by["tidy-tools"]["weeks"] == {by["tidy-tools"]["commits_from"]: 1}, by["tidy-tools"]["weeks"])
+    check("file dates stand in where there is none",
+          by["lone-lamp"]["commits_from"] is None and sum(by["lone-lamp"]["weeks"].values()) == 1)
+    late, w = by["maker-map"], (int(begun) // 86400 + 3) // 7
+    check("work from before the first commit is dated by its files, and only that",
+          late["weeks"] == {w: 1, late["commits_from"]: 1} and late["commits_from"] > w, late["weeks"])
     check("no local path leaves the server", all(not p["path"] for p in d["projects"]))
 
     (root / "lone-lamp/README.md").write_text("# lone-lamp\n\nNow it leans on tidy-tools for every switch.\n")

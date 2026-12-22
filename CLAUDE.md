@@ -51,8 +51,9 @@ cards whose samples are cloned from the live grid, swapping via
 
 **The map** (`static/map.js`, opened by the "map" button or `/#map`) shows every
 project as its icon in three arrangements of the same nodes: *web* (how they
-connect), *seasons* (a lane per project, a dot per week), *rooms* (grouped, with
-state). hub.js fetches the file on first use, so the shelf does not pay for it.
+connect), *seasons* (a lane per project, a dot per week; hollow = file dates from
+before `commits_from`, the first commit's week), *rooms* (grouped, with state).
+hub.js fetches the file on first use, so the shelf does not pay for it.
 `GET /api/map` supplies the data, and the roads are **read, not maintained**: a
 project that names another in its own files is connected to it, and the sentence
 that does so is shown as the reason (`_map_refs`, cached until a file changes).

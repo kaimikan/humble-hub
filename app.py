@@ -459,22 +459,25 @@ def _map_refs(path: Path, aliases: dict, pattern: re.Pattern) -> dict:
 
 
 def _map_weeks(path: Path) -> dict:
-    """Activity as {week: count}, weeks numbered from Monday 1969-12-29; what
-    was counted (commits, or file dates where there is no history to read);
-    and the exact time of the latest one."""
+    """Activity as {week: count}, weeks numbered from Monday 1969-12-29; the
+    week of the first commit; and the exact time of the latest activity. Weeks
+    before the first commit (all of them, without one) count files by their
+    date instead, so a project that got git late still starts when it did."""
     stamps = []
     if (path / ".git").is_dir():
         stamps = subprocess.run(["git", "-C", str(path), "log", "--format=%ct"],
                                 capture_output=True, text=True).stdout.split()
-    counted = "commits" if stamps else "files"
-    if not stamps:
-        stamps = [f.stat().st_mtime for f in _map_files(path)]
+    commits = [int(t) for t in stamps]
+    dated = [int(f.stat().st_mtime) for f in _map_files(path)]
+
+    def week(t):
+        return (t // 86400 + 3) // 7
+    start = min(map(week, commits), default=None)
     weeks: dict = {}
-    for t in stamps:
-        w = (int(t) // 86400 + 3) // 7
-        weeks[w] = weeks.get(w, 0) + 1
-    return {"weeks": weeks, "counted": counted,
-            "touched": max(map(int, stamps), default=0)}
+    for t in commits + [t for t in dated if start is None or week(t) < start]:
+        weeks[week(t)] = weeks.get(week(t), 0) + 1
+    return {"weeks": weeks, "commits_from": start,
+            "touched": max(commits or dated, default=0)}
 
 
 @app.get("/api/map")

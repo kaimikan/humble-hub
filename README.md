@@ -45,7 +45,8 @@ to the next:
   and recent activity, or drag it to feel what it pulls on. A slider goes back
   to any earlier week, and ▶ replays the whole history.
 - **seasons**: when each project was worked on, one row per project and one dot
-  per week, sized by commits.
+  per week, sized by commits. A hollow dot is a week known only from file dates,
+  from before the project was under git.
 - **rooms**: everything at a glance, grouped by theme, with the last change and
   any uncommitted or unpushed work.
 

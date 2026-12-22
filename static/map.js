@@ -317,9 +317,10 @@ window.HubMap = (() => {
     nodes = data.projects.map(p => {
       const wk = Object.entries(p.weeks).map(([w, n]) => [+w, n]).sort((a, b) => a[0] - b[0]);
       const last = wk.length ? wk[wk.length - 1][0] : now;
-      return { name: p.name, p, wk, born: wk.length ? wk[0][0] : now, last,
+      const from = p.commits_from ?? Infinity;   // earlier weeks are file dates, not commits
+      return { name: p.name, p, wk, from, born: wk.length ? wk[0][0] : now, last,
         touched: p.touched,
-        commits: p.counted === "commits" ? wk.reduce((a, [, n]) => a + n, 0) : 0,
+        commits: wk.reduce((a, [w, n]) => a + (w >= from ? n : 0), 0),
         todos: open("todos", p.name), ideas: open("ideas", p.name),
         live: alive.has(p.name), links: [], room: p.room,
         x: 0, y: 0, s: 0, vx: 0, vy: 0, vs: 0, tx: 0, ty: 0, ts: 0, ox: 0, oy: 0 };
@@ -557,14 +558,18 @@ window.HubMap = (() => {
       n.ts = narrow ? 16 : 22;
       el("line", { x1: X(n.born), x2: X(n.last), y1: y, y2: y }, n.lane);
       const shown = {};
-      n.wk.forEach(([wk, c]) => { const at = Math.max(wk, first); shown[at] = (shown[at] || 0) + c; });
-      Object.entries(shown).forEach(([wk, c]) => {
+      n.wk.forEach(([wk, c]) => {   // everything older than the axis shares its first week
+        const at = Math.max(wk, first), filed = wk < n.from, s = shown[at];
+        shown[at] = { c: s && s.filed === filed ? s.c + c : c, filed };
+      });
+      Object.entries(shown).forEach(([wk, { c, filed }]) => {
         wk = +wk;
         const hit = el("rect", { class: "hit", x: X(wk) - Math.max(step, 12) / 2, y: y - row / 2,
           width: Math.max(step, 12), height: row }, n.lane);
-        el("circle", { class: "wk" + (n.p.counted === "files" ? " filed" : ""), cx: X(wk), cy: y,
+        el("circle", { class: "wk" + (filed ? " filed" : ""), cx: X(wk), cy: y,
           r: Math.min(cap, 1.6 + 1.5 * Math.sqrt(c)).toFixed(1), "pointer-events": "none" }, n.lane);
-        const what = n.p.counted === "files" ? plural(c, "file") + " dated then (no git history)" : plural(c, "commit");
+        const what = !filed ? plural(c, "commit")
+          : `${plural(c, "file")} dated then (${n.commits ? "before its first commit" : "no git history"})`;
         const label = n.born < first && wk === first
           ? `${fmt(weekDate(n.born), { month: "short", year: "numeric" })} to ${dayMonth(first)}` : `week of ${dayMonth(wk)}`;
         hit.addEventListener("pointermove", e => showTip(e, what, `${n.name}, ${label}`));
@@ -822,9 +827,10 @@ window.HubMap = (() => {
       const plain = p.excerpt.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*`]/g, "");
       div("", plain.length > 260 ? plain.slice(0, 257).replace(/\s+\S*$/, "") + "…" : plain, side, "p");
     }
-    const began = fmt(weekDate(n.born), { month: "short", year: "numeric" });
+    const month = w => fmt(weekDate(w), { month: "short", year: "numeric" });
     div("ms-facts", [
-      n.commits ? `${plural(n.commits, "commit")} since ${began}` : `no commits yet, files from ${began}`,
+      n.commits ? `${plural(n.commits, "commit")} since ${month(n.from)}` : "no commits yet",
+      n.born < n.from && `files from ${month(n.born)}`,
       `last touched ${ago(n.touched)}`,
       p.dirty && "uncommitted changes", p.ahead && `${p.ahead} unpushed`, n.live && "a chat is open",
     ].filter(Boolean).join(", ") + ".", side, "p");
@@ -883,7 +889,7 @@ window.HubMap = (() => {
   // ---- time: scrub or replay
   function buildBars() {
     const span = now - first + 1, total = Array(span).fill(0);
-    nodes.forEach(n => n.p.counted === "commits" && n.wk.forEach(([w, c]) => { if (w >= first) total[w - first] += c; }));
+    nodes.forEach(n => n.wk.forEach(([w, c]) => { if (w >= Math.max(first, n.from)) total[w - first] += c; }));
     const top = Math.max(1, ...total);
     barSvg.replaceChildren();
     barSvg.setAttribute("viewBox", `0 0 ${span * 10} 38`);
