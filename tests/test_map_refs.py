@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""What the map calls a connection: api_map() against a made-up ~/Projects in a
+temp dir. No server, no browser, no real project is read. Hub venv:
+
+    .venv/bin/python tests/test_map_refs.py
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HUB = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HUB))
+import app  # noqa: E402
+
+failures = []
+
+
+def check(name, cond, detail=""):
+    print(f"  {'PASS' if cond else 'FAIL'}  {name}{'' if cond else '  — ' + str(detail)}")
+    if not cond:
+        failures.append(name)
+
+
+def git(path, *args):
+    subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    files = {
+        "tidy-tools/README.md": "# tidy-tools\n\nIntro line.\n\nBuilt on the ideas in "
+                                "[maker-map](../maker-map). It is separate on purpose.\n",
+        "tidy-tools/CLAUDE.md": "maker-map, long-loop, research are siblings\n",
+        "tidy-tools/.gitignore": "secret.md\n",
+        "tidy-tools/secret.md": "long-loop is mentioned in an ignored file\n",
+        "maker-map/README.md": "# maker-map\n\nSome research was done. See `research/` below.\n",
+        "maker-map/research/notes.md": "our own notes\n",
+        "maker-map/pages/a.html": '<a href="../research/notes.md">own folder</a>',
+        "maker-map/docs/list-mockup.html": "<p>long-loop</p>",
+        "long-loop/README.md": "# long-loop\n\n```sh\ncd ~/Projects/maker-map\n```\n\n"
+                               "Grew out of `~/Projects/research/loops.md`, which has the numbers.\n",
+        "long-loop/node_modules/x/README.md": "tidy-tools\n",
+        "research/README.md": "# research\n\nNothing here names the others-at-all.\n",
+        "lone-lamp/README.md": "# lone-lamp\n\nNamed by nobody.\n",
+    }
+    for rel, text in files.items():
+        f = root / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    for name in ("tidy-tools", "maker-map"):
+        git(root / name, "init", "-q")
+        git(root / name, "add", "-A")
+        git(root / name, "commit", "-qm", "one")
+    # the GitHub name differs from the folder's: both must lead home
+    git(root / "maker-map", "remote", "add", "origin", "https://github.com/someone/cartograph-lab.git")
+    (root / "research/links.md").write_text("The cartograph-lab repository keeps the maps we use.\n")
+    mapfile = root / "map.json"
+    mapfile.write_text(json.dumps({
+        "rooms": [{"name": "the shed", "at": [.2, .5], "members": ["maker-map"]},
+                  {"name": "the den", "members": ["research"]}],
+        "kindred": [["lone-lamp", "research", "both quiet"], ["lone-lamp", "gone-goose", "x"]]}))
+    app.PROJECTS_DIR, app.MAP_FILE = root, mapfile
+
+    d = app.api_map()
+    roads = {(r["a"], r["b"]): r for r in d["roads"]}
+    by = {p["name"]: p for p in d["projects"]}
+    room = {m: r["name"] for r in d["rooms"] for m in r["members"]}
+
+    r = roads.get(("tidy-tools", "maker-map"), {})
+    check("a named project is a road", bool(r), list(roads))
+    check("the README's sentence explains it, markdown gone",
+          r.get("quote") == "Built on the ideas in maker-map.", r.get("quote"))
+    check("the quote says where it is from", r.get("from") == "README.md", r.get("from"))
+    check("a single-word name written bare is just a word",
+          ("tidy-tools", "research") not in roads and ("maker-map", "research") not in roads, list(roads))
+    check("a project's own folder of that name is not a road", ("maker-map", "research") not in roads)
+    check("a single-word name written as a path is a road", ("long-loop", "research") in roads)
+    check("ignored, vendored and mockup files are not read",
+          ("long-loop", "tidy-tools") not in roads and ("maker-map", "long-loop") not in roads
+          and "secret.md" not in roads.get(("tidy-tools", "long-loop"), {}).get("where", []), list(roads))
+    check("a shell line counts but never explains",
+          roads.get(("long-loop", "maker-map"), {}).get("quote") == "", roads.get(("long-loop", "maker-map")))
+    check("the GitHub name leads to the folder", ("research", "maker-map") in roads, list(roads))
+    check("no project is a road to itself", all(a != b for a, b in roads))
+
+    check("a project in no room joins its closest one", room["tidy-tools"] == "the shed", room)
+    check("one with no roads waits in 'not placed yet'", room["lone-lamp"] == "not placed yet", room)
+    check("every project is in exactly one room",
+          sorted(m for r in d["rooms"] for m in r["members"]) == sorted(by))
+    check("a kinship with a project that is gone is dropped", len(d["kindred"]) == 1, d["kindred"])
+
+    check("commits are counted where there is history",
+          by["tidy-tools"]["counted"] == "commits" and sum(by["tidy-tools"]["weeks"].values()) == 1)
+    check("file dates stand in where there is none", by["lone-lamp"]["counted"] == "files")
+    check("no local path leaves the server", all(not p["path"] for p in d["projects"]))
+
+    (root / "lone-lamp/README.md").write_text("# lone-lamp\n\nNow it leans on tidy-tools for every switch.\n")
+    again = {(r["a"], r["b"]) for r in app.api_map()["roads"]}
+    check("an edited file is read again", ("lone-lamp", "tidy-tools") in again)
+
+    mapfile.write_text("{ not json")
+    d = app.api_map()
+    check("a broken or missing map.json still draws",
+          len(d["rooms"]) == 1 and len(d["rooms"][0]["members"]) == 5, d["rooms"])
+
+print("FAILED: " + ", ".join(failures) if failures else "all good")
+sys.exit(1 if failures else 0)

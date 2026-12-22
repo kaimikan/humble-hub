@@ -3429,7 +3429,8 @@ setInterval(() => {
 (() => {
   // open dismissible layers, TOPMOST FIRST (by z-index), each with how to close
   // it: lightbox(200) > theme(80) > act(72) > sessions(70) > jot/inbox(60) >
-  // terminal drawer(50; minimise = non-destructive, the pty session lives on).
+  // terminal drawer(50; minimise = non-destructive, the pty session lives on) >
+  // map(30; its details first, then the map itself).
   const topClosers = () => {
     const out = [], vis = el => el && !el.hidden;
     const lb = document.getElementById("lightbox");      if (vis(lb)) out.push(closeLightbox);
@@ -3440,6 +3441,7 @@ setInterval(() => {
     const jot = document.getElementById("overlay");      if (vis(jot)) out.push(closeJot);
     if (document.body.classList.contains("drawer-open"))
       out.push(() => { minimizeDrawer(); document.body.classList.remove("drawer-full"); });
+    if (window.HubMap && HubMap.isOpen()) out.push(HubMap.back);
     return out;
   };
 
@@ -3473,6 +3475,35 @@ setInterval(() => {
     { attributes: true, attributeFilter: ["hidden"], subtree: true });
   new MutationObserver(sync).observe(document.body,
     { attributes: true, attributeFilter: ["class"] });
+})();
+
+// --- the map: every project and how they connect (static/map.js) -------------
+// Its own file, fetched on first use: the shelf should not pay for a view that
+// is closed. Hovering the button starts the fetch, so the click feels instant.
+// `/#map` opens it directly.
+(() => {
+  let loading = null;
+  const load = () => loading || (loading = new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "/static/map.js";
+    s.onload = () => res(window.HubMap);
+    s.onerror = () => { loading = null; rej(new Error("map.js did not load")); };
+    document.head.appendChild(s);
+  }));
+  const btn = document.createElement("button");
+  btn.className = "jot-open";
+  btn.id = "map-open";
+  btn.innerHTML = svgIcon('<circle cx="6" cy="7" r="2.6"/><circle cx="18" cy="9" r="2.6"/><circle cx="10" cy="18" r="2.6"/>'
+    + '<path d="M8.6 7.4l6.8 1.2"/><path d="M6.9 9.5l2.2 6"/><path d="M16.2 11l-4.4 5"/>') + " map";
+  btn.title = "every project and how they connect";
+  btn.onpointerenter = () => load().then(m => m.prefetch()).catch(() => {});
+  btn.onclick = () => load().then(m => m.open()).catch(e => hubToast(e.message));
+  const after = document.getElementById("act-open");
+  if (after) after.after(btn); else document.querySelector(".controls")?.appendChild(btn);
+  if (location.hash === "#map") {
+    history.replaceState(null, "", location.pathname);   // a reload lands on the shelf
+    btn.click();
+  }
 })();
 
 // --- tap-driven .menu dropdowns on hover-less devices ------------------------

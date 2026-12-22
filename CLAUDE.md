@@ -38,7 +38,8 @@ when boxed) toggles it — it is deliberately NOT in the claude ▾ menu, which 
 chat-only. Search
 reaches into the archive (auto-unfolds on a hit, refolds on clear). Each card's
 **glyph** is a chain: the project's own icon file (`icon.svg`/`favicon.svg`,
-root or `static/`, served via `/api/projects/{name}/icon`) beats a `hub.json`
+root or `static/`, then `site/favicon.svg` and `assets/images/favicon.svg`;
+served via `/api/projects/{name}/icon`) beats a `hub.json`
 `"glyph"` character (≤3 chars) beats an auto ink **monogram**: initials on a
 plate tinted by a stable name-hash over the five accent pigments. Cards render
 BOTH marks (the per-project one + the old per-type icon, class `tglyph`); the
@@ -47,6 +48,26 @@ cards whose samples are cloned from the live grid, swapping via
 `body.type-glyphs` (localStorage `hubGlyphs`, per-project is the default). Band heads carry a
 `band-hint` explaining what earns a project its band. Regression suite:
 `tests/test_shelf.py` (hermetic, same intercept pattern as the jot tests).
+
+**The map** (`static/map.js`, opened by the "map" button or `/#map`) shows every
+project as its icon in three arrangements of the same nodes: *web* (how they
+connect), *seasons* (a lane per project, a dot per week), *rooms* (grouped, with
+state). hub.js fetches the file on first use, so the shelf does not pay for it.
+`GET /api/map` supplies the data, and the roads are **read, not maintained**: a
+project that names another in its own files is connected to it, and the sentence
+that does so is shown as the reason (`_map_refs`, cached until a file changes).
+A single-word project name counts only when written as a path or repo, otherwise
+every use of the word would link. What no file says lives in `data/map.json`
+(git-ignored, since it names private projects; format in the comment above
+`MAP_FILE`): the rooms with their positions, and *kindred* pairs with a reason,
+drawn dotted. **A new project** needs an `icon.svg` in its root (128 grid,
+rounded plate at 6..122, its own palette, one idea; look at a few neighbours)
+and a line in `data/map.json`; until then it gets a monogram and the room it has
+the most roads into. The web layout is deterministic on purpose, so places can
+be remembered: no randomness in `layWeb`, and a dragged node springs back. Colour
+carries no meaning on it (rooms are place + name, roads are line style), which
+is what lets it work in every theme. Tests: `tests/test_map_refs.py` (hub venv,
+made-up projects in a temp dir) and `tests/test_map.py` (Playwright, fixtures).
 
 A chat can be **marked unfinished** (`notes.wip`, keyed by Claude session id):
 the ● toggle in the drawer head or on a conversation-list row; marked chats
@@ -133,7 +154,7 @@ they ship. This visual-first loop is the expected way to design any new theme.
 On the phone the **back button closes the topmost open overlay before leaving**
 (idea 24). One self-contained handler at the end of hub.js keeps a single
 history entry armed while anything is open and closes layers in z-order on
-`popstate` (lightbox → theme → action → sessions → jot/inbox → drawer-minimise),
+`popstate` (lightbox → theme → action → sessions → jot/inbox → drawer-minimise → map),
 re-synced by a `MutationObserver` on `hidden`/body-`class`, so it needs no
 rewiring of the individual open/close paths. **Any new modal-like layer must be
 added to its `topClosers()` list** to participate (transient popovers, the row

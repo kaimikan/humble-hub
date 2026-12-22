@@ -22,6 +22,7 @@ import termios
 import time
 import uuid
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import (
@@ -161,7 +162,8 @@ def detect(path: Path) -> dict:
     info.update(svc)
     if glyph_char:
         info["glyph_char"] = glyph_char
-    for cand in ("icon.svg", "favicon.svg", "static/icon.svg", "static/favicon.svg"):
+    for cand in ("icon.svg", "favicon.svg", "static/icon.svg", "static/favicon.svg",
+                 "site/favicon.svg", "assets/images/favicon.svg"):
         if (path / cand).is_file():
             info["icon_file"] = cand
             break
@@ -178,22 +180,26 @@ def last_session_mtime(path: Path) -> int:
         return 0
 
 
+def describe(path: Path) -> dict:
+    p = {
+        "name": path.name,
+        "path": str(path),
+        "excerpt": readme_excerpt(path),
+        **detect(path),
+        **git_info(path),
+    }
+    p["last_active"] = max(int(p.get("last_commit_at") or 0),
+                           last_session_mtime(path))
+    return p
+
+
+def project_dirs() -> list[Path]:
+    return [p for p in sorted(PROJECTS_DIR.iterdir())
+            if p.is_dir() and not SKIP.match(p.name)]
+
+
 def scan() -> list:
-    projects = []
-    for path in sorted(PROJECTS_DIR.iterdir()):
-        if not path.is_dir() or SKIP.match(path.name) or path == HUB_DIR:
-            continue
-        p = {
-            "name": path.name,
-            "path": str(path),
-            "excerpt": readme_excerpt(path),
-            **detect(path),
-            **git_info(path),
-        }
-        p["last_active"] = max(int(p.get("last_commit_at") or 0),
-                               last_session_mtime(path))
-        projects.append(p)
-    return projects
+    return [describe(p) for p in project_dirs() if p != HUB_DIR]
 
 
 app.mount("/static", StaticFiles(directory=HUB_DIR / "static"))
@@ -330,6 +336,201 @@ def api_activity():
                                   or x["dirty"] or x["no_upstream"]) else 1,
                             -x["last_commit_at"]))
     return {"last_reconcile": int(marker) if marker else None, "projects": out}
+
+
+# --- the map: every project as a place, and the roads between them ----------
+# The roads are READ, not maintained: a project that names another one in its
+# own files is connected to it, and the sentence that does the naming is the
+# explanation. Only what no file says lives in data/map.json (git-ignored, as
+# it names private projects):
+#   {"rooms":   [{"name": "the workshop", "at": [x, y], "members": [...]}],
+#    "kindred": [["project-a", "project-b", "why they belong together"]]}
+# `at` is the room's centre on a 0..1 canvas. A project in no room joins the
+# room it has the most roads into.
+
+MAP_FILE = HUB_DIR / "data" / "map.json"
+_MAP_TEXT = {".md", ".html", ".py", ".js", ".ts", ".sh", ".toml", ".json",
+             ".desktop", ".service", ".yml"}
+_MAP_SKIP = {"node_modules", "vendor", "dist", "build", "tests", "venv",
+             "__pycache__", "package-lock.json"}
+_MAP_MAX = 1_500_000        # bytes; bigger files are data, not prose
+_MAP_CACHE: dict = {}       # project → (stamp, refs); re-read only what changed
+
+
+def _map_files(path: Path) -> list[Path]:
+    """A project's own text files: tracked + new, never ignored or vendored."""
+    if (path / ".git").is_dir():
+        names = subprocess.run(
+            ["git", "-C", str(path), "ls-files", "-co", "--exclude-standard", "-z"],
+            capture_output=True, text=True).stdout.split("\0")
+        rels = [Path(n) for n in names if n]
+    else:
+        rels = []
+        for root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if d not in _MAP_SKIP and not d.startswith(".")]
+            rels += [(Path(root) / f).relative_to(path) for f in files]
+    return [path / r for r in rels if r.suffix in _MAP_TEXT
+            and not any(part in _MAP_SKIP or part.startswith(".") for part in r.parts)]
+
+
+def _map_pattern(aliases: dict) -> re.Pattern:
+    """One pattern for every project name. A hyphenated name is distinctive
+    enough to match bare; a single common word ("research") counts only where
+    it is written as a path or a repo, or every use of the word would link."""
+    plain = sorted((n for n in aliases if "-" in n or "." in n), key=len, reverse=True)
+    words = sorted((n for n in aliases if n not in plain), key=len, reverse=True)
+    alts = []
+    if plain:
+        alts.append(r"(?<![\w#-])(" + "|".join(map(re.escape, plain)) + r")(?![\w-])")
+    if words:
+        alts.append(r"(?:Projects/|\.\./|/sites/|github\.com/[\w-]+/)("
+                    + "|".join(map(re.escape, words)) + r")(?![\w-])")
+    return re.compile("|".join(alts) or r"(?!)")
+
+
+def _map_quote(text: str, start: int, end: int) -> str:
+    """The sentence around a mention, with the markdown rubbed off."""
+    if text.count("```", 0, start) % 2:
+        return ""                           # a shell line explains nothing
+    breaks = ("\n\n", "\n- ", "\n|", "\n#")
+    a = max(text.rfind(m, 0, start) for m in breaks) + 1
+    b = min((i for i in (text.find(m, end) for m in breaks) if i >= 0), default=len(text))
+    left = max((m.end() for m in re.finditer(r"[.!?]\s+", text[a:start])), default=0)
+    right = re.search(r"[.!?](?=\s|$)", text[end:b])
+    # \0 marks the mention, so a long sentence can be trimmed around it
+    cut = text[a + left:start] + "\0" + text[start:end + right.end() if right else b]
+    cut = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", cut)
+    cut = re.sub(r"<[^>]*>|[*`]|\]\([^)]*\)?|^[\s#>|-]+", "", cut)
+    cut = " ".join(re.sub(r"\s*\|\s*", " · ", html.unescape(cut)).split()).strip(" ·_")
+    at = cut.find("\0")
+    if at > 170:
+        cut = "…" + cut[at - 110:].split(" ", 1)[-1]
+    cut = cut.replace("\0", "")
+    return cut if len(cut) <= 240 else cut[:237].rsplit(" ", 1)[0] + "…"
+
+
+def _map_refs(path: Path, aliases: dict, pattern: re.Pattern) -> dict:
+    """{other project: {n, where, quote, from}}, cached until a file changes."""
+    files, newest = [], 0.0
+    for f in _map_files(path):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        # a mockup names projects as sample data, which connects nothing
+        if st.st_size <= _MAP_MAX and "mockup" not in f.name:
+            files.append(f)
+            newest = max(newest, st.st_mtime)
+    stamp = (len(files), newest, pattern.pattern)
+    hit = _MAP_CACHE.get(path.name)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    order = {"README.md": 0, "CLAUDE.md": 1}
+    files.sort(key=lambda f: (order.get(f.name, 2 if f.suffix == ".md" else 3), str(f)))
+    refs: dict = {}
+    for f in files:
+        text = f.read_text(errors="replace")
+        for m in pattern.finditer(text):
+            other = aliases[m.group(m.lastindex)]
+            if other == path.name:
+                continue
+            if m.group().startswith("../") and (path / m.group(m.lastindex)).is_dir():
+                continue                    # its own folder of that name
+            r = refs.setdefault(other, {"n": 0, "where": [], "quote": "", "from": "",
+                                        "score": 1e9})
+            r["n"] += 1
+            rel = str(f.relative_to(path))
+            if rel not in r["where"]:
+                r["where"].append(rel)
+            if f.suffix == ".md" and r["n"] <= 20:
+                quote = _map_quote(text, m.start(), m.end())
+                # the README explains best; a list of projects, or a fragment,
+                # explains worst
+                score = (25 * order.get(f.name, 2)
+                         + 30 * (len(set(pattern.findall(quote))) - 1)
+                         + max(0, 70 - len(quote)))
+                if len(quote) >= 30 and score < r["score"]:
+                    r.update(quote=quote, score=score)
+                    r["from"] = rel
+    for r in refs.values():
+        del r["score"]
+    _MAP_CACHE[path.name] = (stamp, refs)
+    return refs
+
+
+def _map_weeks(path: Path) -> dict:
+    """Activity as {week: count}, weeks numbered from Monday 1969-12-29; what
+    was counted (commits, or file dates where there is no history to read);
+    and the exact time of the latest one."""
+    stamps = []
+    if (path / ".git").is_dir():
+        stamps = subprocess.run(["git", "-C", str(path), "log", "--format=%ct"],
+                                capture_output=True, text=True).stdout.split()
+    counted = "commits" if stamps else "files"
+    if not stamps:
+        stamps = [f.stat().st_mtime for f in _map_files(path)]
+    weeks: dict = {}
+    for t in stamps:
+        w = (int(t) // 86400 + 3) // 7
+        weeks[w] = weeks.get(w, 0) + 1
+    return {"weeks": weeks, "counted": counted,
+            "touched": max(map(int, stamps), default=0)}
+
+
+@app.get("/api/map")
+def api_map():
+    try:
+        doc = json.loads(MAP_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        doc = {}
+    dirs = project_dirs()
+    aliases = {d.name: d.name for d in dirs}
+
+    def base(d):
+        p = describe(d)
+        p.update(_map_weeks(d))
+        p["touched"] = max(p["touched"], p["last_active"])
+        return p
+
+    with ThreadPoolExecutor(8) as pool:     # mostly waiting on git
+        projects = list(pool.map(base, dirs))
+        # a repo whose GitHub name differs from its folder answers to both
+        for p in projects:
+            repo = (p.get("github") or "").rsplit("/", 1)[-1]
+            if repo:
+                aliases.setdefault(repo, p["name"])
+        pattern = _map_pattern(aliases)
+        refs = list(pool.map(lambda d: _map_refs(d, aliases, pattern), dirs))
+    roads = [{"a": d.name, "b": other, **r}
+             for d, found in zip(dirs, refs) for other, r in found.items()]
+
+    rooms = [{"name": r["name"], "at": r.get("at"), "members": []}
+             for r in doc.get("rooms", [])]
+    room_of = {m: i for i, r in enumerate(doc.get("rooms", [])) for m in r["members"]}
+    homeless = [d.name for d in dirs if d.name not in room_of]
+    placed = dict(room_of)
+    for name in homeless:
+        pull: dict = {}
+        for r in roads:
+            if name in (r["a"], r["b"]):
+                i = room_of.get(r["b"] if r["a"] == name else r["a"])
+                if i is not None:
+                    pull[i] = pull.get(i, 0) + r["n"]
+        if pull:
+            placed[name] = max(pull, key=pull.get)
+    if len(placed) < len(dirs):
+        rooms.append({"name": "not placed yet" if room_of else "projects",
+                      "at": None, "members": []})
+    for p in projects:
+        p["room"] = placed.get(p["name"], len(rooms) - 1)
+        rooms[p["room"]]["members"].append(p["name"])
+        for k in ("path", "remote", "serve"):   # the page has no use for these
+            if k in p:
+                p[k] = bool(p[k]) if k == "serve" else None
+    known = set(d.name for d in dirs)
+    return {"projects": projects, "roads": roads, "rooms": rooms,
+            "kindred": [k for k in doc.get("kindred", [])
+                        if len(k) == 3 and k[0] in known and k[1] in known]}
 
 
 # --- service projects (hub.json: {"serve": "<cmd>", "port": N}) -------------

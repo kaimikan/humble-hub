@@ -35,6 +35,26 @@ and **jottings**, file-backed to-do and ideas lists (`data/notes.json`)
 with drag-to-reorder, done/active filtering, filter-stable reference
 numbers, and promote/demote between the two lists.
 
+## The map
+
+The map button shows the same projects a second way. Each one is its own icon,
+and the icons move between three layouts, so you can follow a project from one
+to the next:
+
+- **web**: which projects are connected. Click one to see its links, open notes
+  and recent activity, or drag it to feel what it pulls on. A slider goes back
+  to any earlier week, and ▶ replays the whole history.
+- **seasons**: when each project was worked on, one row per project and one dot
+  per week, sized by commits.
+- **rooms**: everything at a glance, grouped by theme, with the last change and
+  any uncommitted or unpushed work.
+
+Nobody maintains the links. If a project mentions another one in its README,
+notes or code, the hub draws a line between them, and pointing at the line shows
+the sentence it came from. Room names, and pairs that belong together although
+neither mentions the other, live in a small untracked file, `data/map.json`.
+Without that file the map still works, with everything in one room.
+
 ## Embedded Claude Code terminals
 
 The centerpiece. Any card (and the root `~/Projects` itself) opens a Claude
@@ -157,6 +177,8 @@ data or live sessions:
   restart), reattaches by token, and dies on the kill frame.
 - `test_services.py`: its own uvicorn on :7798; starts and stops a real
   `hub-svc-*` unit from a real manifest.
+- `test_map.py`, `test_map_refs.py`: the map in a browser, and what counts as a
+  link, both against made-up projects.
 - `test_blank_drawer.py`: its own uvicorn on :7797 against the
   ink-mimicking mini TUI; regression net for the repaint jiggle.
 
@@ -166,7 +188,8 @@ session.
 
 ## Design philosophy
 
-- One Python module, one JS file. No bundler, no npm, no database.
+- One Python module, one JS file (the map is a second one, loaded when opened).
+  No bundler, no npm, no database.
 - Stdlib where possible: `hub_ptyd` has zero dependencies; the server needs
   only fastapi, uvicorn, websockets (xterm.js is vendored, offline-capable).
 - Static files and notes are re-read per request: most changes deploy on
