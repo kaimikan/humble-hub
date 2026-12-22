@@ -92,6 +92,11 @@ def md_inline(text: str) -> str:
     return out
 
 
+# Housekeeping that must not make a quiet project look busy: `git log` arguments
+# that leave out the commits which only add an icon (that exact subject line).
+_REAL_WORK = ("--invert-grep", "--grep=^Add a project icon$")
+
+
 def git_info(path: Path) -> dict:
     if not (path / ".git").is_dir():
         return {}
@@ -108,8 +113,8 @@ def git_info(path: Path) -> dict:
     ahead = int(ahead_raw) if ahead_raw.isdigit() else 0
     has_upstream = bool(run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"))
     return {
-        "last_commit": run("log", "-1", "--format=%ad — %s", "--date=format:%Y-%m-%d"),
-        "last_commit_at": run("log", "-1", "--format=%ct"),  # epoch, for sorting
+        "last_commit": run("log", "-1", *_REAL_WORK, "--format=%ad — %s", "--date=format:%Y-%m-%d"),
+        "last_commit_at": run("log", "-1", *_REAL_WORK, "--format=%ct"),  # epoch, for sorting
         "dirty": bool(run("status", "--porcelain")),
         "ahead": ahead,                 # unpushed commits
         "no_upstream": not has_upstream and bool(remote),  # has a remote but no tracking branch
@@ -465,7 +470,7 @@ def _map_weeks(path: Path) -> dict:
     date instead, so a project that got git late still starts when it did."""
     stamps = []
     if (path / ".git").is_dir():
-        stamps = subprocess.run(["git", "-C", str(path), "log", "--format=%ct"],
+        stamps = subprocess.run(["git", "-C", str(path), "log", *_REAL_WORK, "--format=%ct"],
                                 capture_output=True, text=True).stdout.split()
     commits = [int(t) for t in stamps]
     dated = [int(f.stat().st_mtime) for f in _map_files(path)]

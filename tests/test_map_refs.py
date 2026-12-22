@@ -25,9 +25,10 @@ def check(name, cond, detail=""):
         failures.append(name)
 
 
-def git(path, *args):
+def git(path, *args, at=None):
+    env = {**os.environ, "GIT_COMMITTER_DATE": f"@{int(at)} +0000"} if at else None
     subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t",
-                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, env=env)
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -52,10 +53,12 @@ with tempfile.TemporaryDirectory() as tmp:
         f = root / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
+    quiet = int(time.time()) - 60 * 86400
     for name in ("tidy-tools", "maker-map"):
         git(root / name, "init", "-q")
         git(root / name, "add", "-A")
-        git(root / name, "commit", "-qm", "one")
+        git(root / name, "commit", "-qm", "one", at=quiet if name == "tidy-tools" else None)
+    git(root / "tidy-tools", "commit", "--allow-empty", "-qm", "Add a project icon")
     # the GitHub name differs from the folder's: both must lead home
     git(root / "maker-map", "remote", "add", "origin", "https://github.com/someone/cartograph-lab.git")
     (root / "research/links.md").write_text("The cartograph-lab repository keeps the maps we use.\n")
@@ -101,6 +104,10 @@ with tempfile.TemporaryDirectory() as tmp:
           by["tidy-tools"]["weeks"] == {by["tidy-tools"]["commits_from"]: 1}, by["tidy-tools"]["weeks"])
     check("file dates stand in where there is none",
           by["lone-lamp"]["commits_from"] is None and sum(by["lone-lamp"]["weeks"].values()) == 1)
+    tidy = by["tidy-tools"]
+    check("an icon commit does not make a quiet project look busy",
+          tidy["touched"] == tidy["last_active"] == quiet and tidy["last_commit"].endswith(" one"),
+          (tidy["touched"], tidy["last_active"], quiet, tidy["last_commit"]))
     late, w = by["maker-map"], (int(begun) // 86400 + 3) // 7
     check("work from before the first commit is dated by its files, and only that",
           late["weeks"] == {w: 1, late["commits_from"]: 1} and late["commits_from"] > w, late["weeks"])
@@ -109,6 +116,10 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "lone-lamp/README.md").write_text("# lone-lamp\n\nNow it leans on tidy-tools for every switch.\n")
     again = {(r["a"], r["b"]) for r in app.api_map()["roads"]}
     check("an edited file is read again", ("lone-lamp", "tidy-tools") in again)
+
+    git(root / "tidy-tools", "commit", "--allow-empty", "-qm", "Add a project icon to every page")
+    check("a real commit that only sounds like one still counts",
+          app.describe(root / "tidy-tools")["last_active"] > quiet)
 
     mapfile.write_text("{ not json")
     d = app.api_map()

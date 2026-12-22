@@ -64,7 +64,9 @@ every use of the word would link. What no file says lives in `data/map.json`
 drawn dotted. **A new project** needs an `icon.svg` in its root (128 grid,
 rounded plate at 6..122, its own palette, one idea; look at a few neighbours)
 and a line in `data/map.json`; until then it gets a monogram and the room it has
-the most roads into. The web layout is deterministic on purpose, so places can
+the most roads into. Commit the icon on its own as `Add a project icon`: the
+shelf and the map skip exactly that subject (`_REAL_WORK` in `app.py`), so it
+does not count as activity. The web layout is deterministic on purpose, so places can
 be remembered: no randomness in `layWeb`, and a dragged node springs back. Colour
 carries no meaning on it (rooms are place + name, roads are line style), which
 is what lets it work in every theme. Tests: `tests/test_map_refs.py` (hub venv,
