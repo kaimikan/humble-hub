@@ -84,7 +84,7 @@ def run(page):
     check("'chats' trigger sits next to the root-claude button", placed)
 
     page.click("#sess-open")
-    page.wait_for_selector(".sess-overlay:not([hidden])")
+    page.wait_for_selector(".sess-overlay:not([hidden]) .sess-row")
     rows = page.eval_on_selector_all(".sess-row .s-title", "els => els.map(e => e.textContent)")
     check("lists all sessions newest-first",
           rows == ["Resume Humble Hub setup", "Discuss project structure", "Add favicon logo styling"],
@@ -179,7 +179,7 @@ def run(page):
           and store.get("wip") == ["aaaa-1111"], str(store.get("wip")))
 
     page.click("#sess-open")
-    page.wait_for_selector(".sess-overlay:not([hidden])")
+    page.wait_for_selector(".sess-overlay:not([hidden]) .sess-row")
     check("a chat marked from the drawer shows up marked in the list",
           page.eval_on_selector_all(".sess-row.wip .s-title",
                                     "els => els.map(e => e.textContent)")
@@ -225,7 +225,7 @@ def run(page):
     page.evaluate("toggleWip('9999-dead'); null")     # id no transcript will ever list
     page.wait_for_timeout(300)
     page.click("#sess-open")
-    page.wait_for_selector(".sess-overlay:not([hidden])")
+    page.wait_for_selector(".sess-overlay:not([hidden]) .sess-row")
     check("a mark with no listable conversation gets its own row",
           page.eval_on_selector_all(".sess-row.orphan", "els => els.length") == 1
           and "not listable" in " ".join(page.eval_on_selector_all(
@@ -288,7 +288,7 @@ def run(page):
           page.eval_on_selector("#d-title", "el => el.textContent") == "print-picker"
           and page.evaluate("!JSON.parse(localStorage.getItem('ptyLabel'))['b']"))
     page.click("#sess-open")                 # the resume-row block needs it back
-    page.wait_for_selector(".sess-overlay:not([hidden])")
+    page.wait_for_selector(".sess-overlay:not([hidden]) .sess-row")
 
     # --- two tiles: a chat per pane, each owning its head ---
     page.evaluate("closeSessions(); null")
@@ -556,7 +556,7 @@ def run(page):
     page.evaluate("window.__resume = null; null")
     page.click("#d-split")
     page.click(".row-menu button:has-text('a past chat…')")
-    page.wait_for_selector(".sess-overlay:not([hidden])")
+    page.wait_for_selector(".sess-overlay:not([hidden]) .sess-row")
     check("'a past chat…' splits with an empty, focused right pane and opens the list",
           page.evaluate("document.body.classList.contains('drawer-split')")
           and page.evaluate("focusedTile") == 1
@@ -574,7 +574,7 @@ def run(page):
     page.click("#d-split")           # back to one chat
     page.wait_for_timeout(150)
     page.click("#sess-open")
-    page.wait_for_selector(".sess-overlay:not([hidden])")
+    page.wait_for_selector(".sess-overlay:not([hidden]) .sess-row")
 
     # clicking a row resumes that session (stub openDrawer to capture the call)
     page.click(".sess-row:has-text('Resume Humble Hub setup')")
