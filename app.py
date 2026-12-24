@@ -1025,6 +1025,46 @@ def api_ptys():
     return out
 
 
+# Claude Code keeps one small JSON per running process here (pid, name, ...).
+# It is Claude's own file, not a documented format: anything missing or odd
+# means "no title", and the pill falls back to the project name.
+CLAUDE_LIVE = Path.home() / ".claude" / "sessions"
+
+
+def _pty_token(pid: int) -> str:
+    """The token of the drawer chat whose claude is process `pid`, or "". Only
+    the program hub_ptyd itself started counts: a `claude -p` run INSIDE a chat
+    has its own title, which is not that chat's."""
+    try:
+        ppid = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1]
+        argv = Path(f"/proc/{ppid}/cmdline").read_bytes().decode().split("\0")
+    except (OSError, IndexError, UnicodeDecodeError):
+        return ""
+    if len(argv) < 3 or not argv[1].endswith("hub_ptyd.py"):
+        return ""
+    sock = Path(argv[2])
+    return sock.stem.partition("__")[2] if sock.parent == PTY_DIR else ""
+
+
+@app.get("/api/ptys/titles")
+def api_pty_titles():
+    """{token: title} for live chats, as Claude Code titled them. Polled, so
+    unlike /api/ptys it never connects to a chat's socket."""
+    out = {}
+    for f in CLAUDE_LIVE.glob("*.json"):
+        try:
+            d = json.loads(f.read_text())
+            pid, title = int(d["pid"]), str(d.get("name") or "").strip()
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # half-written, or not what we think it is
+        # "derived" is the placeholder before the first message ("projects-8e")
+        if not title or d.get("nameSource") == "derived":
+            continue
+        if token := _pty_token(pid):
+            out[token] = title
+    return out
+
+
 @app.websocket("/ws/terminal/{name}")
 async def terminal_ws(ws: WebSocket, name: str, resume: bool = False,
                       mode: str = "default", session: str = "",

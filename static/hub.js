@@ -1541,11 +1541,9 @@ function createSession(key, project, o) {
     `${wsProto}://${location.host}/ws/terminal/${encodeURIComponent(project)}?${params}`);
   ws.binaryType = "arraybuffer";
 
-  // label priority: a name YOU gave the chat (sticks to the pty token) beats
-  // the conversation title a resume passes in, which beats the project name
   const s = { key, name: project, token, sid,
-    label: labelFor(token) || o.label || disp(project),
-    ws, term, fit, host, status: "working", lastOut: Date.now(), sawOutput: false };
+    given: o.label || "", ws, term, fit, host, status: "working", lastOut: Date.now(), sawOutput: false };
+  s.label = nameFor(s);
   sessions.set(key, s);
 
   // --- selection → clipboard --------------------------------------------
@@ -1765,9 +1763,38 @@ function closeActive() {
 // After a page reload (or coming back on the phone) the client state is gone
 // but hub_ptyd sessions live on; offer them as pills.
 let detachedPtys = [];
+
+// Claude Code titles each chat itself, shortly after the first message. The hub
+// serves those titles by pty token and they name every chat you haven't named.
+let autoNames = {};
+async function loadAutoNames() {
+  let now;
+  try {
+    const r = await fetch("/api/ptys/titles");
+    if (!r.ok) return;              // older server: chats keep the names they have
+    now = await r.json();
+  } catch (e) { return; }
+  const was = autoNames;
+  const changed = t => was[t] !== now[t];
+  if (![...Object.keys(was), ...Object.keys(now)].some(changed)) return;
+  autoNames = now;
+  sessions.forEach(s => { if (changed(s.token)) s.label = nameFor(s); });
+  const title = document.getElementById("d-title");
+  const s = sessions.get(active);
+  if (s && !title.querySelector("input")) title.textContent = s.label;  // not mid-rename
+  if (window.renderTileHeads) renderTileHeads();
+  renderPills();
+}
+const pollAutoNames = () => {
+  if (!document.hidden && (sessions.size || detachedPtys.length)) loadAutoNames();
+};
+setInterval(pollAutoNames, 15000);
+document.addEventListener("visibilitychange", pollAutoNames);
+
 async function loadDetached() {
   try {
-    const r = await fetch("/api/ptys");
+    // titles alongside, so the pills appear named instead of flashing the project
+    const [r] = await Promise.all([fetch("/api/ptys"), loadAutoNames()]);
     const data = r.ok ? await r.json() : [];
     detachedPtys = Array.isArray(data) ? data : [];
   } catch (e) {
@@ -1789,6 +1816,19 @@ function setPillsFolded(v) {
   pillsFolded = v;
   localStorage.setItem("pillsFolded", v ? "1" : "");
   renderPills();
+}
+
+// A pill's text: the project, then the chat's own name, trimmed. Shared by live
+// and detached pills, so a name you gave a chat still shows after a reload.
+const PILL_CHARS = 20;      // with "~/Projects · " this still fits a phone on one line
+function pillText(proj, label) {
+  const rest = label === proj ? "" : label;
+  let short = rest;
+  if (rest.length > PILL_CHARS) {
+    const words = rest.slice(0, PILL_CHARS + 1).match(/^.{10,}(?=\s)/);   // whole words if they fit
+    short = (words ? words[0] : rest.slice(0, PILL_CHARS)).trimEnd() + "…";
+  }
+  return { rest, text: proj + (short ? ` · ${short}` : "") };
 }
 
 function renderPills() {
@@ -1822,11 +1862,9 @@ function renderPills() {
     // (which the conversation list supplies) buried that. The title still earns
     // its place after it — trimmed, since it only has to tell two chats in the
     // same project apart — and in full in the tooltip.
-    const proj = disp(s.name);
-    const rest = s.label === proj ? "" : s.label;
-    const trimmed = rest.length > 18 ? rest.slice(0, 17) + "…" : rest;
+    const { rest, text } = pillText(disp(s.name), s.label);
     pill.innerHTML = `<span class="dot"></span>${CHAT_ICON} `;
-    pill.appendChild(document.createTextNode(proj + (trimmed ? ` · ${trimmed}` : "")));
+    pill.appendChild(document.createTextNode(text));
     pill.title = ({ working: "working…", ready: "ready for you",
                    attention: "needs your input", ended: "session ended" }[s.status] || "")
                  + (rest ? ` — ${rest}` : "");
@@ -1840,8 +1878,10 @@ function renderPills() {
     const pill = document.createElement("button");
     pill.className = "pill s-detached";
     pill.innerHTML = `<span class="dot"></span>${ICON_REATTACH} `;
-    pill.appendChild(document.createTextNode(disp(p.project)));
-    pill.title = "live detached session — click to reattach";
+    const { rest, text } = pillText(disp(p.project),
+      nameFor({ token: p.token, name: p.project }));
+    pill.appendChild(document.createTextNode(text));
+    pill.title = "live detached session — click to reattach" + (rest ? ` — ${rest}` : "");
     pill.onclick = () => openDrawer(p.project, { attach: p.token });
     box.appendChild(pill);
   });
@@ -3768,7 +3808,8 @@ setInterval(() => {
 // --- rename a chat from the drawer head -------------------------------------
 // The pill label defaults to the project (plus a resumed chat's title), which
 // stopped being enough the moment two fresh chats could share one project —
-// both read the bare project name. Click the drawer title to name the chat
+// both read the bare project name. Claude's own title now fills that in (see
+// loadAutoNames), and your name beats it. Click the drawer title to name the chat
 // yourself; the name sticks to the pty token (like the sid cache), so it
 // survives reloads and reattaches for as long as the session does.
 const LABEL_KEY = "ptyLabel";
@@ -3785,13 +3826,20 @@ function rememberLabel(token, label) {
   localStorage.setItem(LABEL_KEY, JSON.stringify(m));
 }
 
+// What a chat is called: the name YOU gave it, else Claude's own title for it,
+// else the title the conversation list passed in, else just the project.
+function nameFor(s) {
+  return labelFor(s.token) || autoNames[s.token] || s.given || disp(s.name);
+}
+
 // Renames the ACTIVE chat, editing in place inside whichever element you hand
 // it — the drawer title when there is one chat, a tile's own name when split.
 function renameChat(el) {
   const s = sessions.get(active);
   if (!el || !s || el.querySelector("input")) return;
   const inp = document.createElement("input");
-  inp.value = s.label;
+  const before = s.label;
+  inp.value = before;
   inp.style.cssText = "font:inherit; width:100%; background:var(--input-bg,transparent);"
     + "border:1px solid var(--ink-soft); border-radius:2px; color:inherit; padding:0 .3rem;";
   el.textContent = "";
@@ -3799,8 +3847,11 @@ function renameChat(el) {
   inp.focus(); inp.select();
   const commit = () => {
     const v = inp.value.trim();
-    s.label = v || disp(s.name);              // empty = back to the default
-    rememberLabel(s.token, v);
+    // clicking in and out is not naming: saving it would pin today's title
+    if (v !== before) {
+      rememberLabel(s.token, v);
+      s.label = v || nameFor(s);               // empty = back to the default
+    }
     el.textContent = s.label;
     renderPills();
     if (window.renderTileHeads) renderTileHeads();

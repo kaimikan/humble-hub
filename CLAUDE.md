@@ -72,6 +72,17 @@ carries no meaning on it (rooms are place + name, roads are line style), which
 is what lets it work in every theme. Tests: `tests/test_map_refs.py` (hub venv,
 made-up projects in a temp dir) and `tests/test_map.py` (Playwright, fixtures).
 
+**Chats name themselves.** Pills, drawer head and tile heads all ask `nameFor()`
+in hub.js: the name the user typed (localStorage `ptyLabel`, per browser) → Claude
+Code's own title → the title a resume passed in → the project. Claude's titles
+come from `GET /api/ptys/titles`, polled every 15 s while the tab is visible. It
+reads `~/.claude/sessions/<pid>.json`, Claude's own undocumented file, so anything
+odd in it means "no title"; the pid is matched to a chat through its parent, the
+`hub_ptyd` that holds it, which also keeps a `claude -p` run inside a chat from
+renaming it. Keep polls off `/api/ptys`: that one connects to every chat's socket.
+Tests: `tests/test_pty_titles.py` (hub venv, no server) and the naming block in
+`tests/test_sessions.py`.
+
 A chat can be **marked unfinished** (`notes.wip`, keyed by Claude session id):
 the ● toggle in the drawer head or on a conversation-list row; marked chats
 band to the top of the list ("still going"), and marks whose id has no

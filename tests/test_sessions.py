@@ -43,6 +43,7 @@ def run(page):
     # a GET serves back the last PUT, so re-reads behave like the real store
     # (a static empty fixture would hide marks the page had just saved)
     store = {"todos": [], "ideas": []}
+    titles = {}         # what /api/ptys/titles answers; never the live chats'
 
     def route(r):
         u = r.request.url
@@ -56,6 +57,8 @@ def run(page):
             store["wip"] = wip
             r.fulfill(status=200, content_type="application/json",
                       body=json.dumps({"ok": True, "wip": wip}))
+        elif u.endswith("/api/ptys/titles"):
+            r.fulfill(status=200, content_type="application/json", body=json.dumps(titles))
         elif u.endswith("/api/notes"):
             if r.request.method == "GET":
                 body = json.dumps(store)
@@ -279,6 +282,25 @@ def run(page):
     check("…and sticks to the pty token for reloads",
           page.evaluate("JSON.parse(localStorage.getItem('ptyLabel'))['b']")
           == "bed levelling deep-dive")
+    # after a reload the chat is a detached pill until clicked: its name must
+    # already be on it, or every chat in one project reads the same again
+    page.evaluate("""() => {
+        window._kept = [...sessions.entries()]; sessions.clear();
+        detachedPtys.push({ project: "print-picker", token: "b" },
+                          { project: "~", token: "unnamed" });
+        renderPills();
+    }""")
+    texts = page.eval_on_selector_all("#pills .pill.s-detached",
+                                      "els => els.map(e => e.textContent.trim())")
+    check("a detached pill carries the chat's name after a reload",
+          len(texts) == 2 and texts[0].startswith("print-picker · bed levelling"), str(texts))
+    check("…and an unnamed one is just the project",
+          len(texts) == 2 and texts[1] == "~/Projects", str(texts))
+    page.evaluate("""() => {
+        detachedPtys.length = 0;
+        window._kept.forEach(([k, s]) => sessions.set(k, s));
+        renderPills();
+    }""")
     # empty name = back to the default
     page.click("#d-title")
     page.fill("#d-title input", "")
@@ -287,6 +309,45 @@ def run(page):
     check("an empty rename resets to the project default",
           page.eval_on_selector("#d-title", "el => el.textContent") == "print-picker"
           and page.evaluate("!JSON.parse(localStorage.getItem('ptyLabel'))['b']"))
+
+    # --- chats name themselves: Claude's own title, until you give a better one ---
+    pills = lambda: page.eval_on_selector_all(
+        "#pills .pill", "els => els.map(e => e.textContent.trim())")
+    head = lambda: page.eval_on_selector("#d-title", "el => el.textContent")
+    stored = lambda: page.evaluate("JSON.parse(localStorage.getItem('ptyLabel') || '{}')['b'] || ''")
+    page.evaluate("detachedPtys.push({ project: '~', token: 'far' }); null")
+    titles.update(b="Interactive solar system app", far="Garden planner notes")
+    page.evaluate("loadAutoNames()")
+    check("a chat takes Claude's title without a reload: the drawer head…",
+          head() == "Interactive solar system app", head())
+    check("…its pill, cut at a whole word…",
+          "print-picker · Interactive solar…" in pills(), str(pills()))
+    check("…and a detached chat's pill", "~/Projects · Garden planner notes" in pills(), str(pills()))
+    check("the chat without a title keeps the project", "print-picker" in pills(), str(pills()))
+    page.click("#d-title")
+    page.press("#d-title input", "Enter")
+    check("clicking in and out of the name does not pin the title", stored() == "", stored())
+    page.click("#d-title")
+    page.fill("#d-title input", "planets")
+    titles["b"] = "A newer title"
+    page.evaluate("loadAutoNames()")
+    check("a title arriving while you type leaves your typing alone",
+          page.eval_on_selector("#d-title input", "el => el.value") == "planets")
+    page.press("#d-title input", "Enter")
+    titles["b"] = "Newest title"
+    page.evaluate("loadAutoNames()")
+    check("your name beats Claude's, now and later",
+          head() == "planets" and "print-picker · planets" in pills(), str(pills()))
+    page.click("#d-title")
+    page.fill("#d-title input", "")
+    page.press("#d-title input", "Enter")
+    check("an empty rename goes back to Claude's title", head() == "Newest title", head())
+    titles.clear()
+    page.evaluate("loadAutoNames()")
+    check("a chat that loses its title (/clear) falls back to the project",
+          head() == "print-picker", head())
+    page.evaluate("detachedPtys.length = 0; renderPills(); null")
+
     page.click("#sess-open")                 # the resume-row block needs it back
     page.wait_for_selector(".sess-overlay:not([hidden]) .sess-row")
 
